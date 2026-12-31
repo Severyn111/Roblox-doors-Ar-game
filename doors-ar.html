@@ -1,0 +1,909 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>DOORS AR</title>
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#09090b">
+  <link rel="manifest" href='data:application/manifest+json,{"name":"DOORS AR","short_name":"DOORS AR","start_url":".","display":"standalone","background_color":"#09090b","theme_color":"#09090b"}'>
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; font-family: 'Courier New', Courier, monospace; }
+    body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000; color: #f4f4f5; }
+    
+    #camera-feed { position: fixed; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
+    #flicker-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #000; opacity: 0; pointer-events: none; z-index: 2; transition: opacity 0.05s; }
+    #damage-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: radial-gradient(circle, transparent 40%, rgba(220,38,38,0.85) 100%); opacity: 0; pointer-events: none; z-index: 3; transition: opacity 0.2s; }
+    
+    #ar-layer { position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 4; pointer-events: none; overflow: hidden; }
+    .ar-object { position: absolute; transform: translate(-50%, -50%); pointer-events: auto; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; transition: transform 0.1s ease-out; }
+    
+    .hiding-spot { width: 130px; height: 170px; border: 3px solid #eab308; background: rgba(20, 15, 5, 0.75); border-radius: 8px; box-shadow: 0 0 20px rgba(234, 179, 8, 0.4); }
+    .hiding-spot::before { content: "🚪"; font-size: 3rem; }
+    .hiding-spot span { font-size: 0.75rem; font-weight: bold; color: #fde047; margin-top: 6px; padding: 2px 4px; background: rgba(0,0,0,0.8); }
+
+    .bookshelf-spot { width: 120px; height: 160px; border: 3px solid #a855f7; background: rgba(25, 10, 35, 0.8); border-radius: 6px; box-shadow: 0 0 15px rgba(168, 85, 247, 0.5); }
+    .bookshelf-spot::before { content: "📚"; font-size: 2.8rem; }
+    .bookshelf-spot span { font-size: 0.75rem; color: #e9d5ff; font-weight: bold; margin-top: 4px; }
+
+    .paper-clue { width: 90px; height: 110px; border: 2px solid #38bdf8; background: rgba(10, 25, 40, 0.85); border-radius: 6px; box-shadow: 0 0 15px rgba(56, 189, 248, 0.6); }
+    .paper-clue::before { content: "📜"; font-size: 2.5rem; }
+    .paper-clue span { font-size: 0.7rem; color: #bae6fd; font-weight: bold; }
+
+    /* Entities */
+    .entity-rush { width: 240px; height: 240px; border-radius: 50%; background: radial-gradient(circle, #18181b 30%, #000 70%, transparent 100%); box-shadow: 0 0 50px #000; display: flex; align-items: center; justify-content: center; font-size: 6rem; animation: shake 0.1s infinite; }
+    .entity-ambush { width: 240px; height: 240px; border-radius: 50%; background: radial-gradient(circle, #064e3b 20%, #000 70%, transparent 100%); box-shadow: 0 0 60px #10b981; display: flex; align-items: center; justify-content: center; font-size: 6rem; animation: shake 0.08s infinite; }
+    .entity-eyes { width: 220px; height: 150px; background: radial-gradient(circle, rgba(88,28,135,0.8) 0%, transparent 75%); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; font-size: 2.5rem; animation: pulse 0.5s infinite alternate; }
+    .entity-screech { width: 180px; height: 180px; border-radius: 50%; background: #09090b; border: 4px solid #27272a; box-shadow: 0 0 30px #000; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 4.5rem; }
+    .entity-seek { width: 220px; height: 280px; background: linear-gradient(to top, #000 60%, transparent 100%); display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 5rem; box-shadow: 0 0 40px #dc2626; border-radius: 50% 50% 0 0; }
+    .entity-figure { width: 230px; height: 300px; background: radial-gradient(circle, rgba(127,29,29,0.85) 20%, transparent 75%); display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 5.5rem; }
+
+    @keyframes shake {
+      0% { transform: translate(-52%, -48%) rotate(-3deg); }
+      50% { transform: translate(-48%, -52%) rotate(3deg); }
+      100% { transform: translate(-50%, -50%) rotate(0deg); }
+    }
+    @keyframes pulse {
+      from { transform: translate(-50%, -50%) scale(0.95); }
+      to { transform: translate(-50%, -50%) scale(1.08); }
+    }
+
+    /* HUD */
+    #hud { position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 10; pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; padding: 14px; }
+    .hud-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .panel { background: rgba(9, 9, 11, 0.82); border: 1px solid #3f3f46; padding: 8px 12px; border-radius: 8px; pointer-events: auto; }
+    .stat-row { display: flex; gap: 12px; font-size: 0.9rem; font-weight: bold; }
+    .hp-bar { color: #ef4444; }
+    .door-num { color: #eab308; }
+    .room-tag { font-size: 0.75rem; color: #a1a1aa; margin-top: 4px; max-width: 210px; }
+
+    #mic-meter-wrap { margin-top: 6px; width: 100%; height: 8px; background: #27272a; border-radius: 4px; overflow: hidden; }
+    #mic-meter { height: 100%; width: 0%; background: #22c55e; transition: width 0.05s, background 0.1s; }
+
+    #alert-banner { align-self: center; background: rgba(153, 27, 27, 0.9); border: 2px solid #f87171; color: #fff; padding: 10px 18px; border-radius: 8px; font-weight: bold; font-size: 1rem; text-align: center; max-width: 90%; display: none; box-shadow: 0 0 20px rgba(239, 68, 68, 0.7); }
+
+    .hud-bottom { display: flex; flex-direction: column; align-items: center; gap: 10px; pointer-events: auto; }
+    .btn-row { display: flex; gap: 10px; width: 100%; justify-content: center; flex-wrap: wrap; }
+    button { background: #27272a; color: #fff; border: 1px solid #52525b; padding: 12px 16px; border-radius: 8px; font-size: 0.95rem; font-weight: bold; cursor: pointer; touch-action: manipulation; }
+    button:active { transform: scale(0.96); }
+    .btn-primary { background: #b45309; border-color: #f59e0b; }
+    .btn-hide { background: #15803d; border-color: #4ade80; font-size: 1.1rem; padding: 16px 28px; display: none; }
+    .btn-hide.hiding { background: #1e3a8a; border-color: #60a5fa; }
+    .btn-run { background: #b91c1c; border-color: #f87171; font-size: 1.1rem; padding: 16px 28px; display: none; }
+
+    /* Modals */
+    .modal { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.92); z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; text-align: center; }
+    .modal-box { background: #18181b; border: 1px solid #3f3f46; padding: 20px; border-radius: 12px; max-width: 400px; width: 100%; }
+    input[type="text"], input[type="password"] { width: 100%; padding: 12px; margin: 10px 0; background: #09090b; border: 1px solid #52525b; color: #fff; border-radius: 6px; font-size: 1rem; }
+    .hidden { display: none !important; }
+    #hidden-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: repeating-linear-gradient(90deg, #000 0px, #000 35px, transparent 35px, transparent 48px); z-index: 5; pointer-events: none; display: none; }
+  </style>
+</head>
+<body>
+
+  <video id="camera-feed" autoplay playsinline muted></video>
+  <canvas id="capture-canvas" class="hidden"></canvas>
+  <div id="flicker-overlay"></div>
+  <div id="damage-overlay"></div>
+  <div id="hidden-overlay"></div>
+  <div id="ar-layer"></div>
+
+  <!-- Start / Setup Modal -->
+  <div id="start-modal" class="modal">
+    <div class="modal-box">
+      <h1 style="color:#eab308; margin-top:0;">DOORS AR</h1>
+      <p style="font-size:0.85rem; color:#d4d4d8; line-height:1.4;">
+        Enter your Google AI Studio API key to scan your real room, spawn hiding spots, and survive DOORS entities.
+      </p>
+      <input type="password" id="api-key-input" placeholder="Paste Gemini API Key (AIza...)">
+      <button class="btn-primary" style="width:100%; margin-top:8px;" onclick="initGame()">START & ENABLE SENSORS</button>
+      <p style="font-size:0.75rem; color:#a1a1aa; margin-top:12px;">
+        Requires Camera, Microphone (to detect your noise vs room noise), and Motion Sensors.
+      </p>
+    </div>
+  </div>
+
+  <!-- Library Keypad Modal -->
+  <div id="keypad-modal" class="modal hidden">
+    <div class="modal-box">
+      <h2 style="color:#a855f7; margin-top:0;">LIBRARY LOCK</h2>
+      <p id="clue-status" style="font-size:0.85rem; color:#d4d4d8;">Find books &amp; decode the paper!</p>
+      <input type="text" id="code-input" maxlength="5" placeholder="Enter 5-digit code" style="text-align:center; letter-spacing:6px; font-size:1.3rem;">
+      <div class="btn-row">
+        <button class="btn-primary" onclick="submitCode()">UNLOCK</button>
+        <button onclick="closeKeypad()">CLOSE</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game Over Modal -->
+  <div id="gameover-modal" class="modal hidden">
+    <div class="modal-box">
+      <h1 style="color:#ef4444; margin-top:0;">YOU DIED</h1>
+      <p id="death-reason" style="font-size:0.95rem; color:#fca5a5;"></p>
+      <p id="final-door" style="font-size:0.85rem; color:#a1a1aa;"></p>
+      <button class="btn-primary" style="width:100%;" onclick="location.reload()">PLAY AGAIN</button>
+    </div>
+  </div>
+
+  <!-- Main HUD -->
+  <div id="hud" class="hidden">
+    <div class="hud-top">
+      <div class="panel">
+        <div class="stat-row">
+          <span class="door-num">DOOR <span id="door-count">0001</span></span>
+          <span class="hp-bar">HP <span id="hp-count">100</span>%</span>
+        </div>
+        <div class="room-tag" id="room-desc">Scan room to begin...</div>
+        <div id="mic-meter-wrap" title="Your Noise Level"><div id="mic-meter"></div></div>
+      </div>
+      <div class="panel" style="display:flex; flex-direction:column; gap:6px;">
+        <button style="padding:6px 10px; font-size:0.75rem;" onclick="resetKey()">🔑 Key</button>
+        <button style="padding:6px 10px; font-size:0.75rem;" onclick="calibrateNoise()">🎙️ Calibrate</button>
+      </div>
+    </div>
+
+    <div id="alert-banner"></div>
+
+    <div class="hud-bottom">
+      <div id="inventory-bar" class="panel hidden" style="font-size:0.8rem; color:#e9d5ff;">
+        Books: <span id="books-found">0</span>/<span id="books-total">3</span> | Paper: <span id="paper-status">Missing</span>
+      </div>
+      <div class="btn-row">
+        <button id="scan-btn" class="btn-primary" onclick="scanNextRoom()">🚪 SCAN NEXT DOOR</button>
+        <button id="hide-btn" class="btn-hide" onpointerdown="startHiding()" onpointerup="stopHiding()" onpointerleave="stopHiding()">HOLD TO HIDE</button>
+        <button id="run-btn" class="btn-run" onclick="tapToRun()">🏃 TAP FAST TO RUN!</button>
+        <button id="keypad-btn" class="hidden" style="background:#6b21a8; border-color:#c084fc;" onclick="openKeypad()">🔢 ENTER CODE</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // --- STATE ---
+    const state = {
+      apiKey: localStorage.getItem('gemini_api_key') || '',
+      door: 1,
+      hp: 100,
+      isHiding: false,
+      activeEntity: null,
+      roomType: 'hallway',
+      isDarkRoom: false,
+      hidingSpots: [],
+      library: { active: false, booksFound: 0, booksTotal: 3, hasPaper: false, code: '', collectedShapes: [] },
+      seek: { active: false, distance: 100, steps: 0, lookingBack: false },
+      screech: { active: false, angleX: 0, angleY: 0 },
+      eyes: { active: false, x: 50, y: 50 },
+      figure: { active: false, anger: 0 },
+      sensors: { alpha: 0, beta: 0, gamma: 0, baseAlpha: null },
+      audio: { ctx: null, analyser: null, dataArray: null, baseline: 18, currentSpike: 0 }
+    };
+
+    const video = document.getElementById('camera-feed');
+    const canvas = document.getElementById('capture-canvas');
+    const arLayer = document.getElementById('ar-layer');
+    const alertBanner = document.getElementById('alert-banner');
+
+    if (state.apiKey) {
+      document.getElementById('api-key-input').value = state.apiKey;
+    }
+
+    function resetKey() {
+      const k = prompt("Enter Google AI Studio API Key:", state.apiKey);
+      if (k !== null) {
+        state.apiKey = k.trim();
+        localStorage.setItem('gemini_api_key', state.apiKey);
+      }
+    }
+
+    // --- INITIALIZATION ---
+    async function initGame() {
+      const inputKey = document.getElementById('api-key-input').value.trim();
+      if (!inputKey) {
+        alert("Please enter your Google AI Studio API key first.");
+        return;
+      }
+      state.apiKey = inputKey;
+      localStorage.setItem('gemini_api_key', state.apiKey);
+
+      try {
+        // 1. Camera & Mic
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "environment" },
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false }
+        });
+        video.srcObject = stream;
+
+        // 2. Web Audio Setup (Synthesizer + Noise Detector)
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        state.audio.ctx = new AudioContext();
+        const micSource = state.audio.ctx.createMediaStreamSource(stream);
+        state.audio.analyser = state.audio.ctx.createAnalyser();
+        state.audio.analyser.fftSize = 256;
+        micSource.connect(state.audio.analyser);
+        state.audio.dataArray = new Uint8Array(state.audio.analyser.frequencyBinCount);
+
+        // 3. iOS Motion/Orientation Permission
+        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+          await DeviceOrientationEvent.requestPermission();
+        }
+        window.addEventListener('deviceorientation', handleOrientation);
+
+        document.getElementById('start-modal').classList.add('hidden');
+        document.getElementById('hud').classList.remove('hidden');
+
+        calibrateNoise();
+        requestAnimationFrame(gameLoop);
+        showAlert("Point camera at a door or room & tap SCAN NEXT DOOR", 4000);
+      } catch (err) {
+        alert("Permission error: " + err.message + ". Make sure you are on HTTPS (like GitHub Pages).");
+      }
+    }
+
+    // --- SOUND SYNTHESIZER (NO EXTERNAL MP3S NEEDED) ---
+    function playTone(freq, type, duration, vol = 0.3, slideTo = null) {
+      if (!state.audio.ctx) return;
+      const ctx = state.audio.ctx;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, ctx.currentTime);
+      if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, ctx.currentTime + duration);
+      gain.gain.setValueAtTime(vol, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + duration);
+    }
+
+    function playFlickerSound() {
+      playTone(120, 'sawtooth', 0.12, 0.25, 60);
+      setTimeout(() => playTone(900, 'square', 0.06, 0.15, 200), 70);
+    }
+
+    function playRushSound(isAmbush = false) {
+      playTone(isAmbush ? 180 : 110, 'sawtooth', 1.8, 0.5, isAmbush ? 600 : 40);
+      playTone(isAmbush ? 320 : 75, 'square', 1.8, 0.4, 30);
+    }
+
+    function playPsstSound() {
+      playTone(2400, 'sine', 0.15, 0.3, 1800);
+      setTimeout(() => playTone(3200, 'triangle', 0.25, 0.25, 1200), 150);
+    }
+
+    // --- MICROPHONE NOISE FILTERING ---
+    function calibrateNoise() {
+      if (!state.audio.analyser) return;
+      let samples = [];
+      const interval = setInterval(() => {
+        state.audio.analyser.getByteFrequencyData(state.audio.dataArray);
+        let sum = 0;
+        for (let i = 0; i < state.audio.dataArray.length; i++) sum += state.audio.dataArray[i];
+        samples.push(sum / state.audio.dataArray.length);
+      }, 50);
+
+      setTimeout(() => {
+        clearInterval(interval);
+        const avg = samples.reduce((a, b) => a + b, 0) / samples.length;
+        state.audio.baseline = Math.max(10, avg + 6);
+        showAlert("Room noise calibrated!", 1500);
+      }, 1000);
+    }
+
+    function updateMicLevel() {
+      if (!state.audio.analyser) return;
+      state.audio.analyser.getByteFrequencyData(state.audio.dataArray);
+      let sum = 0;
+      for (let i = 0; i < state.audio.dataArray.length; i++) sum += state.audio.dataArray[i];
+      const currentAvg = sum / state.audio.dataArray.length;
+
+      // Adapt slowly to steady background noise, spike only on sudden user noise
+      if (currentAvg < state.audio.baseline + 4) {
+        state.audio.baseline = state.audio.baseline * 0.98 + currentAvg * 0.02;
+      }
+      const userNoise = Math.max(0, currentAvg - state.audio.baseline);
+      state.audio.currentSpike = userNoise;
+
+      const meter = document.getElementById('mic-meter');
+      const pct = Math.min(100, (userNoise / 35) * 100);
+      meter.style.width = pct + '%';
+      meter.style.background = pct > 65 ? '#ef4444' : (pct > 35 ? '#eab308' : '#22c55e');
+
+      // Figure reacts to user noise
+      if (state.figure.active && !state.isHiding && pct > 55) {
+        state.figure.anger += 3.5;
+        showAlert("⚠️ SHHH! FIGURE HEARD YOU! STOP MAKING NOISE!", 1000);
+        playTone(65, 'sawtooth', 0.2, 0.4);
+        if (state.figure.anger >= 100) {
+          triggerDeath("Figure heard your footsteps/voice and caught you!");
+        }
+      } else if (state.figure.active && state.figure.anger > 0) {
+        state.figure.anger = Math.max(0, state.figure.anger - 0.3);
+      }
+    }
+
+    // --- ORIENTATION & CAMERA CHECKS ---
+    function handleOrientation(e) {
+      state.sensors.alpha = e.alpha || 0;
+      state.sensors.beta = e.beta || 0;
+      state.sensors.gamma = e.gamma || 0;
+
+      if (state.sensors.baseAlpha === null && e.alpha !== null) {
+        state.sensors.baseAlpha = e.alpha;
+      }
+
+      // Check if player turned around (~180 degrees) during Seek chase
+      if (state.seek.active && state.sensors.baseAlpha !== null) {
+        let diff = Math.abs(state.sensors.alpha - state.sensors.baseAlpha);
+        if (diff > 180) diff = 360 - diff;
+        state.seek.lookingBack = diff > 125;
+      }
+    }
+
+    function measureFrameBrightness() {
+      if (!video.videoWidth) return 100;
+      canvas.width = 64;
+      canvas.height = 48;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(video, 0, 0, 64, 48);
+      const data = ctx.getImageData(0, 0, 64, 48).data;
+      let total = 0;
+      for (let i = 0; i < data.length; i += 16) {
+        total += (data[i] + data[i + 1] + data[i + 2]) / 3;
+      }
+      return total / (data.length / 16);
+    }
+
+    // --- GEMINI AI ROOM SCANNER ---
+    async function scanNextRoom() {
+      if (state.activeEntity && state.activeEntity !== 'figure') {
+        showAlert("Survive the current entity first!", 2000);
+        return;
+      }
+
+      const scanBtn = document.getElementById('scan-btn');
+      scanBtn.disabled = true;
+      scanBtn.innerText = "👁️ SCANNING ROOM...";
+
+      // Capture frame
+      canvas.width = 480;
+      canvas.height = 360;
+      canvas.getContext('2d').drawImage(video, 0, 0, 480, 360);
+      const base64Img = canvas.toDataURL('image/jpeg', 0.7).split(',')[1];
+      const brightness = measureFrameBrightness();
+
+      const prompt = `You are the game director for an Augmented Reality horror game based on Roblox DOORS.
+Analyze this camera view of the player's real room.
+Return ONLY valid JSON with no markdown formatting:
+{
+  "room_type": "small_room" | "hallway" | "large_room" | "dark_room",
+  "description": "short 6-word description of what you see",
+  "hiding_spots": [
+    {"label": "Closet/Desk/Corner name", "x": 20 to 80, "y": 40 to 75}
+  ],
+  "suggested_event": "none" | "rush" | "ambush" | "eyes" | "seek" | "figure" | "screech"
+}
+Rules:
+- Find 1 to 2 real objects/corners in the photo to act as hiding spots (give x,y screen percentage).
+- If the room looks very spacious/big (living room, classroom, gym), suggest "figure".
+- If it looks like a corridor or path, suggest "seek" or "rush".
+- If the image is very dark, suggest "screech".`;
+
+      try {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${state.apiKey}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{
+              parts: [
+                { text: prompt },
+                { inline_data: { mime_type: "image/jpeg", data: base64Img } }
+              ]
+            }]
+          })
+        });
+
+        const data = await res.json();
+        if (data.error) throw new Error(data.error.message);
+
+        let rawText = data.candidates[0].content.parts[0].text.trim();
+        rawText = rawText.replace(/```json/gi, '').replace(/```/g, '').trim();
+        const roomData = JSON.parse(rawText);
+
+        advanceDoor(roomData, brightness);
+      } catch (err) {
+        // Fallback if offline or JSON hiccup
+        advanceDoor({
+          room_type: brightness < 45 ? "dark_room" : "hallway",
+          description: "Dimly lit room ahead",
+          hiding_spots: [{ label: "Shadow Wardrobe", x: 30, y: 55 }, { label: "Corner Locker", x: 75, y: 55 }],
+          suggested_event: brightness < 45 ? "screech" : "rush"
+        }, brightness);
+      } finally {
+        scanBtn.disabled = false;
+        scanBtn.innerText = "🚪 SCAN NEXT DOOR";
+      }
+    }
+
+    function advanceDoor(roomData, brightness) {
+      clearRoomState();
+      state.door++;
+      document.getElementById('door-count').innerText = String(state.door).padStart(4, '0');
+      document.getElementById('room-desc').innerText = roomData.description;
+      state.sensors.baseAlpha = state.sensors.alpha;
+
+      // Real-world darkness override
+      state.isDarkRoom = brightness < 42 || roomData.room_type === 'dark_room';
+
+      // Spawn AR Hiding Spots
+      state.hidingSpots = roomData.hiding_spots || [{ label: "Wardrobe", x: 50, y: 55 }];
+      renderHidingSpots();
+
+      // Decide Entity Event
+      let event = roomData.suggested_event;
+      if (state.door % 10 === 0 || event === 'figure') {
+        startFigureLibrary();
+      } else if (state.isDarkRoom) {
+        setTimeout(spawnScreech, 1500);
+      } else if (event === 'rush') {
+        setTimeout(() => flickerAndSpawn('rush'), 1200);
+      } else if (event === 'ambush') {
+        setTimeout(() => flickerAndSpawn('ambush'), 1200);
+      } else if (event === 'seek') {
+        setTimeout(startSeekChase, 1200);
+      } else if (event === 'eyes') {
+        setTimeout(spawnEyes, 1000);
+      } else {
+        // Random chance on normal rooms
+        const roll = Math.random();
+        if (roll < 0.3) setTimeout(() => flickerAndSpawn('rush'), 1500);
+        else if (roll < 0.5) setTimeout(spawnEyes, 1200);
+      }
+    }
+
+    function clearRoomState() {
+      arLayer.innerHTML = '';
+      state.activeEntity = null;
+      state.isHiding = false;
+      state.seek.active = false;
+      state.screech.active = false;
+      state.eyes.active = false;
+      state.figure.active = false;
+      state.library.active = false;
+      document.getElementById('hidden-overlay').style.display = 'none';
+      document.getElementById('hide-btn').style.display = 'none';
+      document.getElementById('run-btn').style.display = 'none';
+      document.getElementById('keypad-btn').classList.add('hidden');
+      document.getElementById('inventory-bar').classList.add('hidden');
+      document.getElementById('scan-btn').classList.remove('hidden');
+      alertBanner.style.display = 'none';
+    }
+
+    // --- AR OBJECTS & INTERACTION ---
+    function renderHidingSpots() {
+      state.hidingSpots.forEach((spot, idx) => {
+        const el = document.createElement('div');
+        el.className = 'ar-object hiding-spot';
+        el.id = `spot-${idx}`;
+        el.style.left = `${spot.x}%`;
+        el.style.top = `${spot.y}%`;
+        el.innerHTML = `<span>${spot.label}<br>[GET CLOSE]</span>`;
+        arLayer.appendChild(el);
+      });
+    }
+
+    function getClosestSpotDistance() {
+      let minDist = 999;
+      state.hidingSpots.forEach((_, idx) => {
+        const el = document.getElementById(`spot-${idx}`);
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const dist = Math.hypot(cx - window.innerWidth / 2, cy - window.innerHeight / 2);
+        if (dist < minDist) minDist = dist;
+      });
+      return minDist;
+    }
+
+    function startHiding() {
+      if (getClosestSpotDistance() > 140) {
+        showAlert("Aim camera closer to a yellow Hiding Spot first!", 1200);
+        return;
+      }
+      state.isHiding = true;
+      const btn = document.getElementById('hide-btn');
+      btn.classList.add('hiding');
+      btn.innerText = "HIDING... (RELEASE TO EXIT)";
+      document.getElementById('hidden-overlay').style.display = 'block';
+      playTone(150, 'sine', 0.15, 0.2);
+    }
+
+    function stopHiding() {
+      state.isHiding = false;
+      const btn = document.getElementById('hide-btn');
+      btn.classList.remove('hiding');
+      btn.innerText = "HOLD TO HIDE";
+      document.getElementById('hidden-overlay').style.display = 'none';
+    }
+
+    // --- ENTITY 1 & 2: FLICKER -> RUSH & AMBUSH ---
+    function flickerAndSpawn(type) {
+      state.activeEntity = type;
+      const overlay = document.getElementById('flicker-overlay');
+      let count = 0;
+      const maxFlickers = type === 'ambush' ? 10 : 6;
+
+      showAlert("⚠️ LIGHTS FLICKERING! GET TO A HIDING SPOT!", 3000);
+
+      const interval = setInterval(() => {
+        overlay.style.opacity = count % 2 === 0 ? '0.92' : '0';
+        if (count % 2 === 0) playFlickerSound();
+        count++;
+        if (count >= maxFlickers) {
+          clearInterval(interval);
+          overlay.style.opacity = '0';
+          if (type === 'rush') launchRush();
+          else launchAmbush(2);
+        }
+      }, 180);
+    }
+
+    function launchRush() {
+      playRushSound(false);
+      const el = document.createElement('div');
+      el.className = 'ar-object entity-rush';
+      el.innerText = '💀';
+      el.style.left = '50%';
+      el.style.top = '45%';
+      el.style.transform = 'translate(-50%, -50%) scale(0.1)';
+      arLayer.appendChild(el);
+
+      let scale = 0.1;
+      const rushTimer = setInterval(() => {
+        scale += 0.14;
+        el.style.transform = `translate(-50%, -50%) scale(${scale})`;
+
+        if (scale >= 1.5) {
+          clearInterval(rushTimer);
+          el.remove();
+          if (!state.isHiding) {
+            triggerDeath("RUSH got you! You didn't hide in time.");
+          } else {
+            showAlert("You survived Rush!", 2000);
+            state.activeEntity = null;
+          }
+        }
+      }, 120);
+    }
+
+    function launchAmbush(passesLeft) {
+      playRushSound(true);
+      const el = document.createElement('div');
+      el.className = 'ar-object entity-ambush';
+      el.innerText = '绿色👹'.replace('绿色', '');
+      el.style.left = '50%';
+      el.style.top = '45%';
+      el.style.transform = 'translate(-50%, -50%) scale(0.1)';
+      arLayer.appendChild(el);
+
+      let scale = 0.1;
+      const ambushTimer = setInterval(() => {
+        scale += 0.16;
+        el.style.transform = `translate(-50%, -50%) scale(${scale})`;
+
+        if (scale >= 1.5) {
+          clearInterval(ambushTimer);
+          el.remove();
+          if (!state.isHiding) {
+            triggerDeath("AMBUSH caught you! Watch out for rebounds.");
+            return;
+          }
+          if (passesLeft > 1) {
+            showAlert("⚠️ AMBUSH IS REBOUNDING! STAY READY!", 1500);
+            setTimeout(() => launchAmbush(passesLeft - 1), 1800);
+          } else {
+            showAlert("You survived Ambush!", 2000);
+            state.activeEntity = null;
+          }
+        }
+      }, 110);
+    }
+
+    // --- ENTITY 3: SCREECH (REAL DARK ROOMS) ---
+    function spawnScreech() {
+      if (!state.isDarkRoom) return;
+      state.activeEntity = 'screech';
+      state.screech.active = true;
+      playPsstSound();
+      showAlert("👁️ 'PSST!' TURN CAMERA AROUND TO FIND SCREECH!", 3000);
+
+      // Place Screech off-center requiring phone tilt/turn
+      const offsetX = (Math.random() > 0.5 ? 1 : -1) * (35 + Math.random() * 25);
+      const el = document.createElement('div');
+      el.className = 'ar-object entity-screech';
+      el.id = 'screech-entity';
+      el.innerHTML = '👾<span style="font-size:0.8rem; color:#fff;">TAP ME!</span>';
+      el.style.left = `${50 + offsetX}%`;
+      el.style.top = '50%';
+      el.onclick = () => {
+        playTone(600, 'sine', 0.2, 0.4, 150);
+        el.remove();
+        state.screech.active = false;
+        state.activeEntity = null;
+        showAlert("Screech scared away!", 1500);
+      };
+      arLayer.appendChild(el);
+
+      setTimeout(() => {
+        if (state.screech.active) {
+          el.remove();
+          state.screech.active = false;
+          state.activeEntity = null;
+          takeDamage(40, "SCREECH bit you in the dark!");
+        }
+      }, 4500);
+    }
+
+    // --- ENTITY 4: EYES (DON'T LOOK AT IT) ---
+    function spawnEyes() {
+      state.activeEntity = 'eyes';
+      state.eyes.active = true;
+      playTone(440, 'sine', 0.5, 0.3, 880);
+      showAlert("👁️ EYES SPAWNED! POINT CAMERA AWAY!", 3000);
+
+      const el = document.createElement('div');
+      el.className = 'ar-object entity-eyes';
+      el.id = 'eyes-entity';
+      el.innerHTML = '👁️👁️👁️<br>👁️👁️';
+      el.style.left = '50%';
+      el.style.top = '45%';
+      arLayer.appendChild(el);
+
+      let duration = 0;
+      const eyesCheck = setInterval(() => {
+        duration += 250;
+        // Shift Eyes position slightly based on phone tilt
+        const tiltX = 50 - (state.sensors.gamma * 1.2);
+        const tiltY = 45 - ((state.sensors.beta - 45) * 1.2);
+        el.style.left = `${tiltX}%`;
+        el.style.top = `${tiltY}%`;
+
+        // If Eyes are near center of screen, player is looking at them
+        if (Math.abs(tiltX - 50) < 22 && Math.abs(tiltY - 45) < 22 && !state.isHiding) {
+          takeDamage(12, "LOOK AWAY FROM EYES!");
+        }
+
+        if (duration >= 5500 || state.hp <= 0) {
+          clearInterval(eyesCheck);
+          el.remove();
+          state.eyes.active = false;
+          state.activeEntity = null;
+        }
+      }, 250);
+    }
+
+    // --- ENTITY 5: SEEK CHASE (LOOK BACKWARDS TO SEE HIM) ---
+    function startSeekChase() {
+      state.activeEntity = 'seek';
+      state.seek.active = true;
+      state.seek.distance = 100;
+      state.sensors.baseAlpha = state.sensors.alpha;
+
+      document.getElementById('scan-btn').classList.add('hidden');
+      document.getElementById('run-btn').style.display = 'inline-block';
+      showAlert("🏃 SEEK CHASE! TAP RUN FAST! (TURN AROUND TO SEE HIM)", 4000);
+
+      const seekEl = document.createElement('div');
+      seekEl.className = 'ar-object entity-seek';
+      seekEl.id = 'seek-entity';
+      seekEl.innerHTML = '👁️<span style="font-size:0.9rem; color:#fca5a5;">SEEK</span>';
+      seekEl.style.left = '50%';
+      seekEl.style.top = '50%';
+      seekEl.style.display = 'none';
+      arLayer.appendChild(seekEl);
+
+      const chaseLoop = setInterval(() => {
+        if (!state.seek.active) {
+          clearInterval(chaseLoop);
+          return;
+        }
+        // Seek gains on you unless you tap Run
+        state.seek.distance -= 4.5;
+        playTone(90, 'square', 0.08, 0.2);
+
+        // Show Seek ONLY when phone is turned backwards
+        if (state.seek.lookingBack) {
+          seekEl.style.display = 'flex';
+          const scale = Math.max(0.4, (120 - state.seek.distance) / 60);
+          seekEl.style.transform = `translate(-50%, -50%) scale(${scale})`;
+        } else {
+          seekEl.style.display = 'none';
+        }
+
+        if (state.seek.distance <= 0) {
+          clearInterval(chaseLoop);
+          seekEl.remove();
+          triggerDeath("SEEK caught up to you!");
+        } else if (state.seek.distance >= 165) {
+          clearInterval(chaseLoop);
+          seekEl.remove();
+          state.seek.active = false;
+          state.activeEntity = null;
+          document.getElementById('run-btn').style.display = 'none';
+          document.getElementById('scan-btn').classList.remove('hidden');
+          showAlert("You escaped Seek!", 2500);
+        }
+      }, 250);
+    }
+
+    function tapToRun() {
+      if (!state.seek.active) return;
+      state.seek.distance += 9;
+      playTone(220, 'triangle', 0.05, 0.15);
+    }
+
+    // --- ENTITY 6: FIGURE & LIBRARY PUZZLE ---
+    function startFigureLibrary() {
+      state.activeEntity = 'figure';
+      state.figure.active = true;
+      state.figure.anger = 0;
+      state.library.active = true;
+      state.library.booksFound = 0;
+      state.library.booksTotal = 3;
+      state.library.hasPaper = false;
+
+      // Generate 3-digit code for 3 books
+      const codeDigits = [
+        Math.floor(Math.random() * 9) + 1,
+        Math.floor(Math.random() * 9) + 1,
+        Math.floor(Math.random() * 9) + 1
+      ];
+      state.library.code = codeDigits.join('');
+      state.library.collectedShapes = [];
+
+      document.getElementById('scan-btn').classList.add('hidden');
+      document.getElementById('keypad-btn').classList.remove('hidden');
+      document.getElementById('inventory-bar').classList.remove('hidden');
+      updateLibraryUI();
+
+      showAlert("🤫 THE LIBRARY: STAY QUIET! COLLECT 3 BOOKS & PAPER!", 4500);
+
+      // Spawn Figure patrolling screen
+      const figEl = document.createElement('div');
+      figEl.className = 'ar-object entity-figure';
+      figEl.id = 'figure-entity';
+      figEl.innerHTML = '👹<span style="font-size:0.8rem; color:#fca5a5;">FIGURE (LISTENING)</span>';
+      figEl.style.left = '50%';
+      figEl.style.top = '48%';
+      arLayer.appendChild(figEl);
+
+      let figDir = 1;
+      let figX = 50;
+      const figPatrol = setInterval(() => {
+        if (!state.figure.active) {
+          clearInterval(figPatrol);
+          return;
+        }
+        figX += figDir * 2.5;
+        if (figX > 80 || figX < 20) figDir *= -1;
+        figEl.style.left = `${figX}%`;
+      }, 150);
+
+      // Spawn Virtual Bookshelves (act as hiding spots + hold books)
+      const shapes = ['★', '■', '▲'];
+      for (let i = 0; i < 3; i++) {
+        const shelf = document.createElement('div');
+        shelf.className = 'ar-object bookshelf-spot';
+        shelf.style.left = `${22 + i * 28}%`;
+        shelf.style.top = '65%';
+        shelf.innerHTML = `<span>SHELF #${i + 1}<br>[TAP FOR BOOK]</span>`;
+        shelf.onclick = () => {
+          if (shelf.dataset.collected) return;
+          shelf.dataset.collected = 'true';
+          shelf.style.borderColor = '#4ade80';
+          state.library.booksFound++;
+          state.library.collectedShapes.push(`${shapes[i]}=${codeDigits[i]}`);
+          playTone(520, 'sine', 0.15, 0.25);
+          updateLibraryUI();
+          showAlert(`Found Book! Clue: ${shapes[i]} = ${codeDigits[i]}`, 2500);
+        };
+        arLayer.appendChild(shelf);
+      }
+
+      // Spawn Solution Paper
+      const paper = document.createElement('div');
+      paper.className = 'ar-object paper-clue';
+      paper.style.left = '50%';
+      paper.style.top = '30%';
+      paper.innerHTML = '<span>CODE PAPER<br>[TAP TO READ]</span>';
+      paper.onclick = () => {
+        state.library.hasPaper = true;
+        playTone(680, 'sine', 0.15, 0.25);
+        updateLibraryUI();
+        showAlert("Paper Order: ★ → ■ → ▲", 3000);
+      };
+      arLayer.appendChild(paper);
+    }
+
+    function updateLibraryUI() {
+      document.getElementById('books-found').innerText = state.library.booksFound;
+      document.getElementById('books-total').innerText = state.library.booksTotal;
+      document.getElementById('paper-status').innerText = state.library.hasPaper ? '★ → ■ → ▲' : 'Missing';
+      document.getElementById('clue-status').innerText =
+        `Clues found: ${state.library.collectedShapes.join(' | ') || 'None yet'} | Order: ${state.library.hasPaper ? '★ ■ ▲' : 'Find Paper'}`;
+    }
+
+    function openKeypad() {
+      document.getElementById('keypad-modal').classList.remove('hidden');
+    }
+
+    function closeKeypad() {
+      document.getElementById('keypad-modal').classList.add('hidden');
+    }
+
+    function submitCode() {
+      const val = document.getElementById('code-input').value.trim();
+      if (val === state.library.code) {
+        closeKeypad();
+        clearRoomState();
+        showAlert("🔓 LIBRARY UNLOCKED! YOU ESCAPED FIGURE!", 3000);
+        playTone(880, 'sine', 0.3, 0.3);
+      } else {
+        showAlert("❌ WRONG CODE! FIGURE HEARD THE BEEP!", 2000);
+        state.figure.anger += 35;
+        playTone(110, 'sawtooth', 0.4, 0.5);
+      }
+    }
+
+    // --- DAMAGE & GAME LOOP ---
+    function takeDamage(amount, msg) {
+      state.hp = Math.max(0, state.hp - amount);
+      document.getElementById('hp-count').innerText = state.hp;
+      const dmg = document.getElementById('damage-overlay');
+      dmg.style.opacity = '1';
+      setTimeout(() => dmg.style.opacity = '0', 250);
+      playTone(130, 'sawtooth', 0.25, 0.4);
+      showAlert(msg, 1500);
+
+      if (state.hp <= 0) {
+        triggerDeath(msg);
+      }
+    }
+
+    function triggerDeath(reason) {
+      clearRoomState();
+      document.getElementById('death-reason').innerText = reason;
+      document.getElementById('final-door').innerText = `Reached Door ${String(state.door).padStart(4, '0')}`;
+      document.getElementById('gameover-modal').classList.remove('hidden');
+      playTone(60, 'sawtooth', 1.2, 0.6, 25);
+    }
+
+    let alertTimeout;
+    function showAlert(text, duration = 2500) {
+      alertBanner.innerText = text;
+      alertBanner.style.display = 'block';
+      clearTimeout(alertTimeout);
+      alertTimeout = setTimeout(() => {
+        alertBanner.style.display = 'none';
+      }, duration);
+    }
+
+    function gameLoop() {
+      updateMicLevel();
+
+      // Show HIDE button when near a hiding spot or during Rush/Ambush/Figure
+      const dist = getClosestSpotDistance();
+      const hideBtn = document.getElementById('hide-btn');
+      if (state.hidingSpots.length > 0 && (dist < 140 || state.activeEntity === 'rush' || state.activeEntity === 'ambush' || state.activeEntity === 'figure')) {
+        hideBtn.style.display = 'inline-block';
+      } else if (!state.isHiding) {
+        hideBtn.style.display = 'none';
+      }
+
+      requestAnimationFrame(gameLoop);
+    }
+  </script>
+</body>
+</html>
